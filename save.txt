@@ -1,0 +1,157 @@
+<?php
+
+
+use PHPMailer\PHPMailer\PHPMailer;
+use PHPMailer\PHPMailer\Exception;
+
+require 'PHPMailer/src/PHPMailer.php';
+require 'PHPMailer/src/SMTP.php';
+require 'PHPMailer/src/Exception.php';
+
+$conn = new mysqli("localhost", "root", "", "trs_db");
+if ($conn->connect_error) {
+    die("Connection failed: " . $conn->connect_error);
+}
+
+$trip_id = isset($_POST["trip_id"]) ? intval($_POST["trip_id"]) : 0;
+$passenger_name = isset($_POST["passenger_name"]) ? $conn->real_escape_string($_POST['passenger_name']) : '';
+$email = isset($_POST["email"]) ? $conn->real_escape_string($_POST['email']) : '';
+$phone = isset($_POST["phone"]) ? $conn->real_escape_string($_POST['phone']) : '';
+$seats = isset($_POST["seats"]) ? intval($_POST['seats']) : 0;
+
+
+// Fetch trip details for email content and validation
+$sql  = "SELECT * FROM trips WHERE trip_id = ?";
+$stmt = $conn->prepare($sql);
+
+if (!$stmt) {
+    die("Prepare failed: " . $conn->error);
+}
+
+$stmt->bind_param("i", $trip_id);
+
+$stmt->execute();
+$result = $stmt->get_result();
+
+if ($result->num_rows === 0) {
+    die("Trip not found.");
+}
+
+$trip = $result->fetch_assoc();
+
+// Insert booking into database (adjust table and columns as per your DB schema)
+$insertSql = "INSERT INTO bookings (trip_id, passenger_name, email, phone, seats, booking_time) 
+VALUES ('$trip_id', '$passenger_name', '$email', '$phone', '$seats', NOW())";
+$stmtInsert = $conn->prepare($insertSql);
+
+// Get booking ID from query string
+if ($stmtInsert->execute()) {
+    $booking_id = $stmtInsert->insert_id;  // ✅ Get the last inserted booking ID
+} else {
+    die("Insert failed: " . $stmtInsert->error);
+}
+// Fetch booking and trip details
+$sql = "SELECT b.*, t.origin, t.destination, t.departure_date, t.departure_time, t.fare
+        FROM bookings b
+        JOIN trips t ON b.trip_id = t.trip_id
+        WHERE b.id = ?";
+$stmt = $conn->prepare($sql);
+if (!$stmt) {
+    die("Prepare failed: " . $conn->error); // this will help you debug
+}
+$stmt->bind_param("i", $booking_id);
+
+$stmt->execute();
+$result = $stmt->get_result();
+if (!$stmt) {
+    die("Prepare failed: " . $conn->error);
+}
+if ($result->num_rows === 0) {
+    die("Booking not found.");
+}
+
+$booking = $result->fetch_assoc();
+
+// Construct email message
+
+
+$passenger_name = $booking['passenger_name'];
+$email = $booking['email'];
+$seats = $booking['seats'];
+$total = $booking['fare'] * $seats;
+$origin=$booking['origin'];
+ $fare=$booking['fare'];
+$destination=$booking['destination'];
+ $trip_date=$booking['departure_date'];
+$departure_time=$booking['departure_time'];
+
+$message = "
+<p>Dear <strong>$passenger_name</strong>,</p>
+
+<p>Thank you for your booking. Here are your trip details:</p>
+
+<ul>
+  <li><strong>Origin:</strong> $origin</li>
+  <li><strong>Destination:</strong> $destination</li>
+  <li><strong>Date:</strong> $trip_date</li>
+  <li><strong>Departure Time:</strong> $departure_time</li>
+  <li><strong>Seats Booked:</strong> $seats</li>
+  <li><strong>Fare per seat:</strong> $fare ETB</li>
+  <li><strong>Total fare:</strong> $total ETB</li>
+</ul>
+
+<!-- Button using table-based layout -->
+<table role='presentation' cellspacing='0' cellpadding='0'>
+  <tr>
+    <td align='center' bgcolor='#28a745' style='border-radius: 5px;'>
+      <a href='http://localhost/TRS/ACTOR/PASSANGER/payment.php?booking_id=$booking_id'
+         target='_blank'
+         style='display:inline-block;padding:12px 20px;font-size:16px;color:#ffffff;text-decoration:none;border-radius:5px;font-family:sans-serif;'>
+        Proceed to Payment
+      </a>
+    </td>
+  </tr>
+</table>
+
+<p>We look forward to seeing you onboard.</p>
+
+<p>Regards,<br>Ginba Bus Station Team</p>
+";
+
+
+$mail = new PHPMailer(true);
+
+try {
+    $mail->isSMTP();
+    $mail->Host = 'smtp.gmail.com';
+    $mail->SMTPAuth = true;
+    $mail->Username = 'melesealemante02@gmail.com';
+    $mail->Password = 'unip ujof bqdj yhwe'; // App password
+    $mail->SMTPSecure = 'ssl';
+    $mail->Port = 465;
+     $mail->SMTPOptions = [
+      'ssl' => [
+        'verify_peer' => false,
+        'verify_peer_name' => false,
+        'allow_self_signed' => true
+      ]
+    ];
+    $mail->setFrom('your-email@gmail.com', 'Ginba Bus Station');
+    $mail->addAddress($email, $passenger_name);
+    $mail->isHTML(true); // Not false
+    $mail->Subject = "Booking Confirmation - #$booking_id";
+    $mail->Body = $message;
+    
+
+    $mail->send();
+   echo "<p style='color:green;'>Your booking is sent to <strong>$email</strong>.</p>";
+
+
+} catch (Exception $e) {
+    echo "<p style='color:red;'>Email failed: {$mail->ErrorInfo}</p>";
+}
+
+$stmtInsert->close();
+$stmt->close();
+$conn->close();
+?>
